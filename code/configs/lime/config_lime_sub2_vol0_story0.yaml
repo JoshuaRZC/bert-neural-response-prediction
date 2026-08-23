@@ -1,0 +1,47 @@
+# LIME Interpretation Config - Example for Subject 2 with BERT LoRA Exp020
+# This config references the LoRA experiment and specifies subject-specific models
+
+# Reference to the LoRA experiment config - inherits base_model_name, adapter_dir, max_length, stride, etc.
+lora_config: ../config_bert_lora_exp020.yaml
+
+# Subject and model specification
+subject: subject2
+model_pkl: /ocean/projects/mth250011p/yzhou33/lab3_results/models/bert_lora_exp020_subject2/bert_lora_exp020_subject2_model.pkl
+raw_text_pkl: /ocean/projects/mth250011p/shared/215a/final_project/data/raw_text.pkl
+
+# Output settings
+output_dir: ../results/lime/lime_sub2_vol0_story0
+
+# Story and voxel selection defaults
+story:
+  index: 0  # which story to use (0-indexed); -1 for random
+  name: null  # override with specific story name if desired
+  seed: 1
+
+voxel:
+  index: null  # specific voxel index; overrides rank if set
+  rank: 0  # voxel rank (0 = highest test correlation)
+
+# Text window for interpretation
+text_selection:
+  start_word: 0
+  n_words: null  # interpret all words from start_word to the end
+
+# fMRI prediction window (time range in TRs for evaluation)
+prediction_window:
+  start: null  # null = use full timecourse
+  end: null
+
+# LIME settings
+lime:
+  num_features: 20
+  num_samples: 100
+
+# Model settings (override defaults from lora_config if desired)
+model:
+  max_length: null  # null = inherit from lora_config (512)
+  stride: null      # null = inherit from lora_config (448)
+  preserve_timing: true
+
+device: cuda
+seed: 1

@@ -1,0 +1,44 @@
+experiment:
+  name: bert_lora_exp027
+  seed: 213
+
+data:
+  raw_text_path: /ocean/projects/mth250011p/shared/215a/final_project/data/raw_text.pkl
+  filter_empty_tokens: true
+  max_length: 512
+  stride: 448
+  min_chunk_length: 32
+
+model:
+  base_model_name: bert-base-uncased
+
+lora:
+  r: 8
+  lora_alpha: 16
+  lora_dropout: 0.1
+  target_modules:
+    - query
+    - value
+
+training:
+  batch_size: 8
+  learning_rate: 0.0005
+  epochs: 5
+  weight_decay: 0.01
+  gradient_accumulation_steps: 1
+  mlm_probability: 0.15
+  max_grad_norm: 1.0
+
+output:
+  output_root: results/bert_lora_exp027
+  adapter_dir: results/bert_lora_exp027/adapter
+  logs_dir: results/bert_lora_exp027/logs
+  cache_dir: results/cache
+  heavy_output_root: /ocean/projects/mth250011p/jren9/lab3_results
+
+huggingface:
+  push_to_hub: false
+  repo_id: null
+  private: true
+  upload_adapter_only: true
+  save_tokenizer: true

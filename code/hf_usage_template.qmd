@@ -1,0 +1,234 @@
+---
+title: "How to Use Our Hugging Face Repo"
+format:
+  html:
+    toc: true
+    toc-depth: 2
+    number-sections: true
+execute:
+  echo: true
+  warning: false
+  message: false
+---
+
+# Overview
+
+This document explains how to use our Hugging Face repository for the STAT 214 Lab 3 project. The repo stores our processed embeddings and model results so that team members can download them directly instead of regenerating everything locally.
+
+Our Hugging Face organization is:
+
+```{bash}
+#| eval: false
+
+stat214-lab3-group7
+```
+
+
+
+# Repository Structure
+
+The repo is organized as follows:
+
+```{bash}
+#| eval: false
+stat214-fmri-results/
+├── embeddings/
+│   ├── bow_embedding.pkl
+│   ├── glove_embedding.pkl
+│   └── w2v_embedding.pkl
+├── models/
+│   ├── bow_subject2/
+│   ├── bow_subject3/
+│   ├── glove_subject2/
+│   ├── glove_subject3/
+│   ├── w2v_subject2/
+│   └── w2v_subject3/
+└── README.md
+```
+
++ `embeddings/`: Contains the processed embeddings for each method (BoW, GloVe, Word2Vec) stored as pickle files.
++ `models/`: Contains the trained model results for each embedding method and subject, organized in subfolders.
++ `README.md`: This file, providing instructions on how to use the repository.
+
+
+# Environment Setup
+
+Please activate the project environment first.
+
+```{bash}
+# | eval: false
+conda activate env_214
+```
+
+
+If huggingface_hub is not installed, you can install it using pip:
+
+```{bash}
+# | eval: false
+pip install -U huggingface_hub
+```
+
+I have also updated the `environment.yaml` file to include `huggingface_hub` for future reference. Thus, you can update your environment with the following command:
+
+```{bash}
+# | eval: false
+conda env update -f environment.yaml
+```
+If needed, you can log in to Hugging Face using the command line:
+```{bash}
+# | eval: false
+hf auth login
+```
+
+# Downloading Files from Hugging Face
+
+## Downloading Embeddings
+
+Use `hf_hub_download` to download the embedding files from the Hugging Face repository. Here’s how you can do it:
+
+```{python}
+# eval: false
+from huggingface_hub import hf_hub_download
+
+path = hf_hub_download(
+    repo_id="stat214-lab3-group7/stat214-fmri-results",
+    repo_type="model",
+    filename="embeddings/glove_embedding.pkl"
+)
+
+print(path)
+```
+
+This returns the local file path of the downloaded file.
+
+## Important note about cache
+
+Downloaded files are stored in the local Hugging Face cache directory. On Bridges2, this is usually under:
+
+```{bash}
+#| eval: false
+~/.cache/huggingface/
+```
+
+This means downloads use storage in the home directory. If you have limited storage, be mindful of the cache size and consider clearing it if necessary.
+
+To avoid filling up your home directory, you can specify a custom cache directory by setting the `HF_HOME` environment variable and pointing it to shared storage. For example:
+
+```{bash}
+#| eval: false
+export HF_HOME=/ocean/projects/mth250011p/username/hf_cache
+```
+
+## Loading .pkl Embeddings
+
+After downloading the .pkl files, you can load them using `pickle` in Python:
+
+```{python}
+#| eval: false
+import pickle
+
+path = hf_hub_download(
+    repo_id="stat214-lab3-group7/stat214-fmri-results",
+    repo_type="model",
+    filename="embeddings/glove_embedding.pkl"
+)
+
+with open(path, "rb") as f:
+    glove_embedding = pickle.load(f)
+
+print(type(glove_embedding))
+
+print(glove_embedding.keys())
+
+print(glove_embedding['train'].keys())
+print(glove_embedding['train']['jugglingandjesus'].shape)
+```
+
+The pickle file is a dictionary with keys 'train' and 'test', each containing the respective embeddings. For each key, the value is another dictionary with keys 'story_name', values: Embeddings [numpy.ndarray] with shape of [TR size x 1,200]. For the Bert embeddings, the shape is [TR size x 768*4].
+
+
+## Downloading Model Results
+
+You can download the model files or folders in the same way.
+
+For example,
+
+```{python}
+#| eval: false
+from huggingface_hub import hf_hub_download
+
+model_path = hf_hub_download(
+    repo_id="stat214-lab3-group7/stat214-fmri-results",
+    repo_type="model",
+    filename="models/glove_subject2/glove_subject2_model.pkl"
+)
+
+print(model_path)
+```
+
+```{python}
+#| eval: false
+import pickle
+with open(model_path, "rb") as f:
+    glove_subject2_model = pickle.load(f)
+print(type(glove_subject2_model))
+
+print(glove_subject2_model.keys())
+print(glove_subject2_model['summary'].keys())
+```
+
+The saved model is a dictionary with keys 'embedding_name', 'subject', 'best_alpha', 'block_size', 'n_voxels', 'n_features', 'train_full_stories', 'test_stories', 'x_mu', 'x_sd', 'blocks', 'test_cc_all', 'summary'. The 'summary' key contains another dictionary with keys 'mean_cc', 'median_cc', 'top_1pct_cc', 'top_5pct_cc', 'var_cc'. For more details, please read the code in `run_ridge_pipeline.py` where the model is trained and saved.
+
+
+# How to Upload New Files to Hugging Face
+
+If you need to upload new results, first make sure you have permission in the Hugging Face organization (I have made you a member with write permissions).
+
+Then use `upload_folrder` or `upload_file` to upload your files. For example:
+
+## Upload a folder
+
+```{python}
+# | eval: false
+from huggingface_hub import upload_folder
+
+upload_folder(
+    repo_id="stat214-lab3-group7/stat214-fmri-results",
+    folder_path="results/w2v_subject3",  # change this to your local folder path
+    repo_type="model",
+    path_in_repo="models/w2v_subject3"
+)
+```
+
+
+## Upload a single file
+```{python}
+# | eval: false
+from huggingface_hub import upload_file
+
+upload_file(
+    repo_id="stat214-lab3-group7/stat214-fmri-results",
+    path_or_fileobj="results/w2v_subject3/w2v_subject3_model.pkl",  # change this to your local file path
+    repo_type="model",
+    path_in_repo="models/w2v_subject3/w2v_subject3_model.pkl"
+)
+```
+
+
+# Cleaning Hugging Face Cache
+
+If the cache becomes too large, you can inspect it with:
+
+```{bash}
+# | eval: false
+du -sh ~/.cache/huggingface/
+du -sh ~/.cache/huggingface/hub/*  # to see individual files/folders
+```
+
+To remove the cache, you can delete the contents of the cache directory:
+
+```{bash}
+# | eval: false
+rm -r ~/.cache/huggingface/hub/models--stat214-lab3-group7--stat214-fmri-results
+```
+

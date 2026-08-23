@@ -1,0 +1,54 @@
+{
+  "experiment_name": "bert_lora_exp014",
+  "config_path": "configs/config_bert_lora_exp014.yaml",
+  "seed": 214,
+  "lora": {
+    "r": 8,
+    "lora_alpha": 16,
+    "lora_dropout": 0.1,
+    "target_modules": [
+      "query",
+      "value"
+    ]
+  },
+  "training": {
+    "epochs": 4,
+    "learning_rate": 0.0005,
+    "batch_size": 8,
+    "weight_decay": 0.01
+  },
+  "mlm": {
+    "pretrained_mlm_loss": 2.8600469690629806,
+    "finetuned_mlm_loss": 2.432008546659316,
+    "loss_delta": 0.4280384224036644
+  },
+  "story_split": {
+    "shared_split": true,
+    "subject2": {
+      "n_train_stories": 70,
+      "n_test_stories": 31
+    },
+    "subject3": {
+      "n_train_stories": 70,
+      "n_test_stories": 31
+    }
+  },
+  "subject2": {
+    "best_alpha": 517.9474679231213,
+    "mean_cc": 0.06956373069124346,
+    "median_cc": 0.04461607934796383,
+    "top_1pct_cc": 0.28367004071303864,
+    "top_5pct_cc": 0.20900227731933776,
+    "var_cc": 0.00435339679637177,
+    "positive_cc_fraction": 0.9768596619664512
+  },
+  "subject3": {
+    "best_alpha": 517.9474679231213,
+    "mean_cc": 0.07428111862120063,
+    "median_cc": 0.05079086895993223,
+    "top_1pct_cc": 0.30104648918203913,
+    "top_5pct_cc": 0.21982816737426195,
+    "var_cc": 0.004603780629570175,
+    "positive_cc_fraction": 0.9865942483988447
+  }
+}

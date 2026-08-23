@@ -1,0 +1,24 @@
+{
+  "method": "SHAP",
+  "story": "birthofanation",
+  "voxel": 52607,
+  "voxel_rank": 0,
+  "text_start_word": 0,
+  "n_words": null,
+  "window_start": null,
+  "window_end": null,
+  "pred_original": -0.03195567801594734,
+  "top10_words": [
+    "up ",
+    "open ",
+    "formerly ",
+    "white ",
+    "areas ",
+    "to ",
+    "the ",
+    "suburbs ",
+    "began ",
+    "dream "
+  ],
+  "output_base": "shap_birthofanation_voxel52607_words0-end"
+}

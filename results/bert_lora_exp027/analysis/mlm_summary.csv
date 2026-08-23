@@ -1,0 +1,3 @@
+model,mlm_loss
+pretrained,2.6912796947191344
+finetuned,2.339448384518893

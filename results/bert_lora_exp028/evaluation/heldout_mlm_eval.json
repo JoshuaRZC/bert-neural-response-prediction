@@ -1,0 +1,18 @@
+{
+  "experiment_name": "bert_lora_exp028",
+  "config_path": "configs/config_bert_lora_exp028.yaml",
+  "holdout_stories": [
+    "waitingtogo",
+    "dialogue2",
+    "canplanetearthfeedtenbillionpeoplepart1",
+    "dialogue5",
+    "exorcism"
+  ],
+  "num_batches": 90,
+  "batch_size": 2,
+  "max_length": 128,
+  "stride": 64,
+  "pretrained_mlm_loss": 2.8063649945788915,
+  "finetuned_mlm_loss": 2.418836410840352,
+  "loss_delta": 0.3875285837385394
+}

@@ -1,0 +1,24 @@
+{
+  "method": "SHAP",
+  "story": "afatherscover",
+  "voxel": 52656,
+  "voxel_rank": 1,
+  "text_start_word": 0,
+  "n_words": null,
+  "window_start": null,
+  "window_end": null,
+  "pred_original": 0.03184241056442261,
+  "top10_words": [
+    "and ",
+    "removes ",
+    "the ",
+    "where ",
+    "he ",
+    "this ",
+    "mic ",
+    "to ",
+    "and ",
+    "he "
+  ],
+  "output_base": "shap_afatherscover_voxel52656_words0-end"
+}

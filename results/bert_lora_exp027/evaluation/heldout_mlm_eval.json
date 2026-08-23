@@ -1,0 +1,18 @@
+{
+  "experiment_name": "bert_lora_exp027",
+  "config_path": "configs/config_bert_lora_exp027.yaml",
+  "holdout_stories": [
+    "thetiniestbouquet",
+    "jugglingandjesus",
+    "theshower",
+    "dialogue6",
+    "theinterview"
+  ],
+  "num_batches": 53,
+  "batch_size": 2,
+  "max_length": 128,
+  "stride": 64,
+  "pretrained_mlm_loss": 2.6912796947191344,
+  "finetuned_mlm_loss": 2.339448384518893,
+  "loss_delta": 0.3518313102002413
+}

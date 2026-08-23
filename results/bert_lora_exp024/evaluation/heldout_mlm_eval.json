@@ -1,0 +1,18 @@
+{
+  "experiment_name": "bert_lora_exp024",
+  "config_path": "configs/config_bert_lora_exp024.yaml",
+  "holdout_stories": [
+    "breakingupintheageofgoogle",
+    "birthofanation",
+    "canplanetearthfeedtenbillionpeoplepart2",
+    "learninghumanityfromdogs",
+    "thetiniestbouquet"
+  ],
+  "num_batches": 87,
+  "batch_size": 2,
+  "max_length": 128,
+  "stride": 64,
+  "pretrained_mlm_loss": 2.8600469046625596,
+  "finetuned_mlm_loss": 2.415497176263524,
+  "loss_delta": 0.4445497283990356
+}

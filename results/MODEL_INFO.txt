@@ -1,0 +1,10 @@
+Model files and embedding artifacts are stored on Hugging Face due to Bridges2 storage limitations.
+
+Repository:
+https://huggingface.co/stat214-lab3-group7/stat214-fmri-results
+
+The repository contains:
+- Trained ridge regression models per subject
+- Embedding files
+
+Please refer to the Hugging Face repository for downloading or reproducing the saved models. Feel free to ask for access.

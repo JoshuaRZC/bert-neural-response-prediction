@@ -1,0 +1,24 @@
+{
+  "method": "SHAP",
+  "story": "afatherscover",
+  "voxel": 49800,
+  "voxel_rank": 1,
+  "text_start_word": 0,
+  "n_words": null,
+  "window_start": null,
+  "window_end": null,
+  "pred_original": -0.05743708834052086,
+  "top10_words": [
+    "drop ",
+    "hear ",
+    "pin ",
+    "could ",
+    "a ",
+    "you ",
+    "spot ",
+    "and ",
+    "literally ",
+    "who "
+  ],
+  "output_base": "shap_afatherscover_voxel49800_words0-end"
+}

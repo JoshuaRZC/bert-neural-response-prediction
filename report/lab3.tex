@@ -1,0 +1,1009 @@
+\documentclass[10pt,letterpaper]{article}
+\usepackage{geometry}
+\geometry{margin=1in}
+\usepackage{graphicx}
+\usepackage{subcaption}
+\usepackage{wrapfig}
+\usepackage{float}
+\setlength{\parindent}{0pt}
+\setlength{\parskip}{0.5em}
+\usepackage{multirow}
+%make lists tighter
+\usepackage{enumitem}
+\usepackage{booktabs}
+\setlist{nolistsep}
+\usepackage{subcaption} 
+\usepackage{amsmath, amssymb}
+\usepackage{threeparttable}
+
+%reduce spacing before and after section
+\usepackage{titlesec}
+% reduce section, subsection, etc spacing
+\usepackage{titlesec}
+\titlespacing*{\section}{0pt}{0\baselineskip}{0\baselineskip}
+\titlespacing*{\subsection}{0pt}{0\baselineskip}{0\baselineskip}
+\titlespacing*{\subsubsection}{0pt}{0\baselineskip}{0\baselineskip}
+
+%reduce list spacing
+\usepackage{enumitem}
+\setlist{nosep}
+\bibliographystyle{plain}   % or unsrt / alpha / apalike
+\usepackage[hidelinks]{hyperref}
+
+%improve table visualization
+\usepackage{amsmath}
+\usepackage{makecell}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+
+
+\title{Lab 3 - Connecting Language to fMRI reads, Stat 214, Spring 2026\vspace{-2em}}
+
+% submission must not contain any of your names
+% but feel free to make a version for yourself with your names on it
+% \author{Your names}
+
+\begin{document}
+\maketitle
+
+\section{Introduction}
+
+There is a need to understand how a human brain interprets language. Functional Magnetic Resonance Imaging (fMRI) allows researchers to observe how the brain responds to language stimuli by measuring blood-oxygen level-dependent (BOLD) signals across different brain regions. This report builds on prior work by Jain and Huth (2018)\cite{jain_incorporating_2018}, who demonstrated that introducing context into word representations significantly improves the ability to model fMRI responses.
+
+In this report, we investigate how different word embedding methods influence the prediction of whole-brain BOLD responses during natural story listening. We compare five approaches: Bag-of-Words, Word2Vec, GloVe, pre-trained BERT, and fine-tuned BERT (via LoRA). For each embedding method, we construct feature matrices from the text embeddings and downsample them to match the fMRI sampling rate. We then use ridge regression to predict voxel-level activity, with lagged features included to capture temporal dynamics.
+
+
+Beyond predictive performance, we also study the stability and interpretability of the resulting models. We evaluate whether the conclusions remain consistent across voxel subsets, subjects, and embedding methods, and use SHAP and LIME analyses to identify influential words associated with highly predictable voxels.
+
+Overall, our goal is to understand which language representations best capture brain-related linguistic information and whether richer contextual embeddings improve the modeling of neural responses during natural language comprehension.
+
+
+
+
+\section{Data and Methodology}
+
+\subsection{fMRI and Text Data}
+
+The data consists of two components: the response, given by whole-brain blood-oxygen level-dependent (BOLD) signals measured via fMRI, and the stimulus, given by the raw text of the stories.
+
+The response data was collected from two subjects (``Subject 2'' and ``Subject 3'') while they listened to the same set of 101 stories. Each scan recorded signals from 94,251 voxels for Subject 2 and 95,556 voxels for Subject 3, reflecting individual differences in brain anatomy. Because of this variability, models are trained and evaluated separately for each subject. We split the stories into 68 training (70\%) and 33 test (30\%) samples.
+
+The stimulus data includes tokenized text along with timestamps for each word. After generating word embeddings, these timestamps are used to align the features with corresponding fMRI time points, ensuring consistency between stimulus and response data.
+
+Exploratory analysis shows that story lengths vary substantially: word counts range from 697 to 3,274, and unique word counts range from 278 to 1,052. Across all training stories, there are 10,356 unique words. This high dimensionality makes the basic one-hot encoding of the full vocabulary computationally expensive and sparse, motivating the use of dimensionality reduction techniques and pre-trained embeddings to create more compact and informative representations for modeling fMRI responses.
+
+\subsection{Methodology}
+
+Our overall modeling pipeline consists of five main steps: (1) generating word embeddings from the story text, (2) downsampling the embeddings to match the fMRI temporal resolution, (3) trimming the beginning and ending time points for temporal alignment,  (4) constructing delayed feature representations to account for hemodynamic response delays, and (5) fitting and evaluating ridge regression models for voxel prediction. The following sections provide detailed explanations of the three key preprocessing steps.
+
+\subsubsection{Downsampling the Features}
+
+To align the embedding matrix with fMRI scan times, we use the provided \texttt{downsample\_word\_vectors} function, which applies Lanczos interpolation. This method computes weighted averages of nearby word vectors, effectively aggregating information from words occurring around each fMRI time point. Word embeddings are generated at irregular word onset times, while fMRI signals are recorded at regular scan intervals (TRs). Therefore, we must transform the sequence of word-level embeddings into a sequence aligned with the fMRI time grid.
+
+Let $X_{old} \in \mathbb{R}^{\text{wordcount} \times d}$ be the original embedding and $X_{new} \in \mathbb{R}^{\#\text{fMRI scans} \times d}$ the downsampled embedding. Let $t_{old}$ and $t_{new}$ denote the word and scan time points, respectively, and $w=3$ the window size. The transformation is:
+\begin{align*}
+X_{new} = L(t_{new}, t_{old}, w)\, X_{old},
+\end{align*}
+where $L \in \mathbb{R}^{\#\text{fMRI scans} \times \text{wordcount}}$ is the Lanczos weight matrix.
+
+This interpolation smoothly integrates word-level features over time, producing vectors that reflect the linguistic context surrounding each scan. 
+
+
+\subsubsection{Trimming}
+
+Following the preprocessing guideline, 15 time points are removed because fMRI responses near the beginning and end of each story tend to be noisier due to scanner transients and detrending artifacts. To align the feature matrix $X$ with the response matrix $Y$, we follow the Huth lab tutorial and trim the first 10 and last 5 rows.
+
+We additionally compared two trimming strategies: removing the first 5 and last 10 rows versus removing the first 10 and last 5 rows. Since the latter consistently produced better prediction performance in practice, we adopt this strategy throughout the project.
+
+\subsubsection{Temporal Delays}
+
+The downsampled matrix $X_{\text{new}}$ captures linguistic information surrounding each fMRI scan time, but neural responses to language are not instantaneous. Due to the hemodynamic response function (HRF), the BOLD signal measured by fMRI typically reflects neural activity occurring several seconds earlier. To account for these temporal dynamics, we augment the features with delayed versions using delays of $[1,2,3,4]$, corresponding to approximately 2–8 seconds of temporal history.
+
+We construct these features using the provided \texttt{make\_delayed} function. Only lagged values are used, as the downsampling process mixes in future information that would not be available at time $t$. As a result, the feature matrix expands by a factor of four, yielding $X_{new} \in \mathbb{R}^{\#\text{fMRI scans} \times 4d}$ where $d$ is the embedding dimension.
+
+
+
+\subsubsection{Ridge Regression}
+
+For each embedding method, we fit a ridge regression model to predict voxel-level fMRI responses from the processed linguistic features. Let $ X \in \mathbb{R}^{T \times p}$  denote the delayed embedding feature matrix and $Y \in \mathbb{R}^{T \times V}$ the fMRI response matrix, where $T$ is the number of time points, $p$ is the feature dimension, and $V$ is the number of voxels.
+
+For each voxel, ridge regression estimates coefficients by minimizing
+\begin{align*}
+\hat{\beta}
+=
+\arg\min_{\beta}
+\left\{
+\|Y - X\beta\|_2^2
++
+\alpha \|\beta\|_2^2
+\right\},
+\end{align*}
+where $\alpha$ is the regularization parameter controlling the strength of the $\ell_2$ penalty.
+
+We use ridge regression because the embedding features are high-dimensional and highly correlated, especially after introducing delayed copies. The $\ell_2$ regularization helps stabilize the estimates and reduces overfitting. Model performance is evaluated using the correlation coefficient (CC) between predicted and observed fMRI responses on the test set.
+
+
+\section{Language Representations}
+
+
+\subsection{Bag-of-Words}
+
+We first construct embeddings using a Bag-of-Words (BoW) approach. The training data contains 10,356 unique words, forming a vocabulary (``word list''). Each word is represented as a one-hot vector in $\mathbb{R}^{10,356}$, and stacking these vectors produces an embedding matrix of size $\mathbb{R}^{\text{wordcount} \times 10,356}$. Since all stories share the same vocabulary, their embeddings can be combined for model training.
+
+Due to the high dimensionality, this representation is computationally expensive. To address this, we restrict the vocabulary to the 300 most frequent words in the training set, resulting in a reduced embedding matrix of size $\mathbb{R}^{\text{wordcount} \times 300}$. This also ensures consistency with the dimensionality of Word2Vec and GloVe embeddings used later.
+
+Although the reduced vocabulary includes common function words (e.g., ``and'', ``the'') with limited semantic meaning, we retain them since their effect on brain activity is uncertain. Removing them could also increase sparsity and negatively impact model performance.
+
+To avoid data leakage, the vocabulary is constructed using only training data. The final feature matrix after downsampling and adding lags is $X \in \mathbb{R}^{N \times 1,200}$.
+
+
+\subsection{Pre-trained Static Embeddings}
+\subsubsection{Word2Vec}
+
+Word2Vec is a neural embedding method that learns word representations based on context. We use the Skip-gram model, which predicts surrounding words given a target word. Its objective is:
+\begin{equation}
+J(\theta) = \frac{1}{T} \sum_{t=1}^{T} \sum_{\substack{-c \leq j \leq c \\ j \neq 0}} \log p(w_{t+j} \mid w_t)
+\end{equation}
+
+We use pretrained vectors from the Google News corpus (300 dimensions). Each word is mapped to its vector, while out-of-vocabulary words are assigned zero vectors. Unlike BoW, these embeddings capture semantic similarity through vector geometry.
+
+\subsubsection{Glove}
+
+GloVe embeddings are based on global word co-occurrence statistics and capture both semantic and syntactic relationships. The objective function is:
+\begin{equation}
+J = \sum_{i,j=1}^{V} f(X_{ij})\left(w_i^\top \tilde{w}_j + b_i + \tilde{b}_j - \log X_{ij}\right)^2
+\end{equation}
+
+We use pretrained GloVe vectors (glove.6B.300d), mapping each word to a 300-dimensional vector.
+
+Both Word2Vec and GloVe follow the same preprocessing pipeline as BoW: train/test split, embedding generation per story, downsampling to fMRI timepoints, boundary trimming, and adding lagged features (delays 1--4). The final feature matrix is $X \in \mathbb{R}^{N \times 1,200}$.
+
+Pre-trained embeddings such as Word2Vec and GloVe offer several advantages over BoW. Trained on large corpora, they capture semantic relationships between words and are dense and low-dimensional (300 dimensions), reducing overfitting. They also leverage knowledge from large datasets, providing meaningful representations even for rare words, and capture local context (Word2Vec) or global co-occurrence patterns (GloVe).
+
+\subsubsection{Advantages of Pre-trained Embeddings}
+Compared with Bag-of-Words, pre-trained embeddings provide several advantages. First, they capture semantic similarity between words through dense vector representations learned from large corpora. Second, their low-daimensional structure reduces sparsity and helps mitigate overfitting in downstream regression models. Finally, because these embeddings are trained on massive external datasets, they provide meaningful representations even for relatively rare words in the fMRI stories. Word2Vec primarily captures local contextual structure, while GloVe additionally incorporates global word co-occurrence statistics.
+ These advantages are further illustrated in Table~\ref{tab:embedding_comparison}.
+
+
+\begin{table}[htbp]
+\centering
+\caption{Comparison of the static embedding methods used in this project.}
+\label{tab:embedding_comparison}
+\small
+\renewcommand{\arraystretch}{1.15}
+\begin{tabular}{lccc}
+\toprule
+\textbf{Feature} & \textbf{Bag-of-Words} & \textbf{Word2Vec} & \textbf{GloVe} \\
+\midrule
+Representation type 
+& Sparse vectors 
+& Dense vectors 
+& Dense vectors \\
+
+Embedding dimension 
+& $10{,}356 \rightarrow 300$ 
+& 300 
+& 300 \\
+
+Training approach 
+& Word counting 
+& Neural network (Skip-gram) 
+& Matrix factorization \\
+
+Contextual information 
+& None 
+& Local context 
+& Global co-occurrence \\
+
+Semantic structure 
+& Limited 
+& Strong 
+& Strong \\
+
+Computational cost 
+& Low 
+& High during training 
+& Moderate \\
+
+Expected generalization 
+& Limited 
+& Good 
+& Good \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+
+\subsection{Pre-trained Contextual Embeddings (BERT)}
+
+We use the pre-trained \texttt{bert-base-uncased} model to obtain contextual token embeddings for each story. Unlike Word2Vec and GloVe, which assign a single vector to each word type, BERT produces context-dependent representations, allowing the same word to have different embeddings depending on its surrounding text. This particular BERT model is pre-trained on English Wikipedia and BookCorpus with a vocabulary of 30,522 words.
+
+The raw text data and subject data are loaded and split into train and test sets. The BERT model is loaded from HuggingFace and word-level BERT embeddings for each story are created. BERT processes the full story in chunks and for each word in the original story, the corresponding hidden state is extracted. The resulting 768-dimensional embeddings follow the same preprocessing pipeline as in the earlier methods (downsampling, trimming, lagged features with delays 1--4), yielding a final feature matrix $X \in \mathbb{R}^{N \times 3,072}$.
+
+
+\section{Fine-tuned BERT with LoRA}
+
+The pre-trained BERT representation is contextual, but it is still trained for a general language objective on external corpora. Since our downstream task is to predict fMRI responses to specific stories, we further fine-tune BERT to the story text. In this process, we shift the pre-trained BERT representation slightly toward the language distribution of stories, with the goal of improving downstream prediction performance.
+
+\subsection{Fine-tuning Setup}
+
+We fine-tune \texttt{bert-base-uncased} using Low-Rank Adaptation (LoRA). Instead of updating all BERT parameters, LoRA adds small low-rank matrices to attention modules. This makes fine-tuning much cheaper while maintaining model performance.
+
+The fine-tuning objective is masked language modeling (MLM) on the raw story text. We randomly mask 15\% of tokens and train the model to recover the masked words. Since the stories are longer than BERT's 512-token input limit, we use sliding windows to split each story into overlapping chunks. Each chunk is treated as one MLM training example.
+
+\subsection{Hyperparameter Tuning}
+
+We tune the LoRA model through a sequence of focused comparisons rather than one large grid search. Each comparison changes one or two hyperparameters while keeping the rest fixed. Table~\ref{tab:lora_shared_setup} summarizes the setup shared across most comparisons. The hyperparameters tuned later include LoRA rank, LoRA scaling, learning rate, number of epochs, chunk stride, and attention modules.\footnote{The embeddings and fitted ridge models from the experiments can be accessed on Bridges-2 under \path{/ocean/projects/mth250011p/jren9/lab3_results}. They are also available through our group Hugging Face repository at \url{https://huggingface.co/stat214-lab3-group7/stat214-fmri-results}. Due to storage limits, 26 of the 28 experiments are uploaded.}
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Shared setup for BERT LoRA fine-tuning experiments.}
+\label{tab:lora_shared_setup}
+\begin{tabular}{ll}
+\hline
+Component & Setting \\
+\hline
+Base model & \texttt{bert-base-uncased} \\
+Training objective & Masked language modeling \\
+Tokenizer & BERT uncased tokenizer \\
+Masking probability & 0.15 \\
+Maximum chunk length & 512 tokens \\
+Minimum chunk length & 32 tokens \\
+Batch size & 8 \\
+Weight decay & 0.01 \\
+Max gradient norm & 1.0 \\
+Optimizer & AdamW \\
+LoRA dropout & 0.1 \\
+Main random seed & 214 \\
+\hline
+\end{tabular}
+\end{table}
+
+For each candidate model, we evaluate both the MLM loss and the downstream ridge regression performance. Since the ultimate goal is to improve the alignment between language representations and fMRI responses, the downstream performance is the main selection criterion, while the MLM loss is reported as a reference for how well the model adapts to the story text.
+
+\subsubsection{LoRA Rank}
+
+We start from a baseline setting with $r=8$ and LoRA $\alpha=16$, then compare it with a smaller rank ($r=4$) and a larger rank ($r=16$). The ratio between $\alpha$ and $r$ is kept constant in this comparison to maintain a similar scale of the LoRA updates across different ranks.
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\caption{LoRA rank comparison.}
+\label{tab:lora_rank}
+\resizebox{\linewidth}{!}{
+\begin{tabular}{lccrrrrrrr}
+\hline
+Experiment & $r$ & LoRA $\alpha$ & MLM loss & S2 mean & S2 top 1\% & S2 top 5\% & S3 mean & S3 top 1\% & S3 top 5\% \\
+\hline
+exp002 & 4  & 8  & 2.5565 & 0.06982 & 0.27968 & 0.20485 & 0.07481 & 0.29812 & 0.21623 \\
+exp001 & 8  & 16 & 2.5243 & \textbf{0.06986} & 0.28017 & \textbf{0.20566} & \textbf{0.07494} & \textbf{0.29901} & \textbf{0.21703} \\
+exp003 & 16 & 32 & \textbf{2.4778} & 0.06948 & \textbf{0.28021} & 0.20535 & 0.07441 & 0.29875 & 0.21669 \\
+\hline
+\end{tabular}
+}
+\end{table}
+
+As we can see from Table~\ref{tab:lora_rank}, \texttt{exp001} with $r=8$ gives the best overall downstream performance in this comparison. The larger rank improves MLM loss, but it does not improve downstream ridge performance. This implies that giving the adapter more capacity can make BERT better at the MLM objective without necessarily making the representation more useful for predicting fMRI responses.
+
+\subsubsection{LoRA Scaling and Learning Rate}
+
+After fixing $r=8$, we test the LoRA scaling factor and learning rate. We keep \texttt{exp001} in the table as the baseline. The rows are ordered to show the alpha sweep first, followed by the learning-rate sweep.
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\caption{LoRA scaling and learning-rate comparison.}
+\label{tab:lora_alpha_lr}
+\resizebox{\linewidth}{!}{
+\begin{tabular}{lccrrrrrrr}
+\hline
+Experiment & LoRA $\alpha$ & LR & MLM loss & S2 mean & S2 top 1\% & S2 top 5\% & S3 mean & S3 top 1\% & S3 top 5\% \\
+\hline
+exp004 & 8  & $2\times10^{-4}$ & 2.5590 & 0.06983 & 0.27962 & 0.20527 & 0.07488 & 0.29843 & 0.21655 \\
+exp001 & 16 & $2\times10^{-4}$ & 2.5243 & 0.06986 & 0.28017 & 0.20566 & 0.07494 & 0.29901 & 0.21703 \\
+exp005 & 32 & $2\times10^{-4}$ & 2.4852 & 0.06974 & 0.28121 & 0.20604 & 0.07480 & 0.29965 & 0.21751 \\
+exp006 & 16 & $1\times10^{-4}$ & 2.5735 & 0.06958 & 0.27838 & 0.20429 & 0.07462 & 0.29720 & 0.21554 \\
+exp007 & 16 & $5\times10^{-4}$ & \textbf{2.4414} & \textbf{0.07004} & \textbf{0.28293} & \textbf{0.20739} & \textbf{0.07498} & \textbf{0.30126} & \textbf{0.21853} \\
+\hline
+\end{tabular}
+}
+\end{table}
+
+As we can see from Table~\ref{tab:lora_alpha_lr}, changing the scaling factor from 16 to 8 or 32 only has a small effect on downstream performance, while the learning rate matters more. In this comparison, \texttt{exp007}, which uses learning rate $5\times10^{-4}$, gives the best MLM loss and the best downstream CC values. Therefore, we keep the larger learning rate for later experiments.
+
+\subsubsection{Epochs and Chunk Stride}
+
+Starting from \texttt{exp007}, we test training epochs and chunk stride. Table~\ref{tab:lora_epoch_stride} is separated into three blocks. We first test epochs while keeping stride fixed at 256. Then we run a coarse stride check while keeping epochs at 3. Finally, after seeing that both longer training and larger stride are promising, we refine the combinations around stride 320--448 and epochs 3--5.
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\caption{Epoch and chunk-stride comparison.}
+\label{tab:lora_epoch_stride}
+\resizebox{\linewidth}{!}{
+\begin{tabular}{lccrrrrrrr}
+\hline
+Experiment & Stride & Epochs & MLM loss & S2 mean & S2 top 1\% & S2 top 5\% & S3 mean & S3 top 1\% & S3 top 5\% \\
+\hline
+exp008 & 256 & 2 & 2.4687 & 0.07024 & 0.28271 & 0.20733 & 0.07489 & 0.30076 & 0.21820 \\
+exp007 & 256 & 3 & 2.4414 & 0.07004 & 0.28293 & 0.20739 & 0.07498 & 0.30126 & 0.21853 \\
+exp009 & 256 & 5 & 2.4174 & 0.07094 & 0.28434 & 0.20870 & 0.07547 & 0.30245 & 0.21959 \\
+\noalign{\vskip 2pt}\hline\noalign{\vskip 2pt}
+exp011 & 128 & 3 & \textbf{2.3829} & 0.07001 & 0.28430 & 0.20838 & 0.07437 & 0.30204 & 0.21798 \\
+exp012 & 384 & 3 & 2.4692 & 0.07055 & 0.28324 & 0.20841 & 0.07768 & 0.30275 & 0.22186 \\
+\noalign{\vskip 2pt}\hline\noalign{\vskip 2pt}
+exp013 & 320 & 3 & 2.4642 & 0.06916 & 0.28257 & 0.20801 & 0.07417 & 0.30088 & 0.21946 \\
+exp014 & 320 & 4 & 2.4320 & 0.06956 & 0.28367 & 0.20900 & 0.07428 & 0.30105 & 0.21983 \\
+exp015 & 320 & 5 & 2.4060 & 0.06944 & 0.28350 & 0.20893 & 0.07412 & 0.30075 & 0.21940 \\
+exp016 & 384 & 4 & 2.4583 & 0.07071 & 0.28397 & 0.20893 & 0.07784 & 0.30370 & 0.22263 \\
+exp017 & 384 & 5 & 2.4348 & 0.07127 & 0.28498 & 0.20982 & 0.07847 & 0.30462 & 0.22342 \\
+exp018 & 448 & 3 & 2.5131 & 0.07335 & 0.28529 & 0.21086 & 0.07981 & 0.30433 & 0.22347 \\
+exp019 & 448 & 4 & 2.4710 & 0.07386 & 0.28634 & 0.21164 & \textbf{0.08035} & 0.30452 & 0.22399 \\
+exp020 & 448 & 5 & 2.4370 & \textbf{0.07396} & \textbf{0.28665} & \textbf{0.21199} & 0.08028 & \textbf{0.30534} & \textbf{0.22456} \\
+\hline
+\end{tabular}
+}
+\end{table}
+
+In the first block, \texttt{exp009} improves over \texttt{exp007} on both subjects, which shows that increasing the number of epochs from 3 to 5 may help. The second block shows that stride 384 improves Subject 3 more clearly than stride 128 or 256, so we treat increasing stride as a promising direction. The final block combines the two ideas by testing stride 320, 384, and 448 with 3--5 epochs. The stride-448 branch gives the strongest downstream results overall, and \texttt{exp020} becomes the best candidate.
+
+\subsubsection{Adding the \texttt{key} Module}
+
+The next question is whether we should adapt more BERT attention modules, and whether this change interacts with stride and epoch choices. Here, we test query, value, and key instead of only query and value. Table~\ref{tab:lora_key} is separated into three parts. The first part compares the original query/value baseline and the first key-module check. The second part tests the key-module models with longer training. The third part tests key-module models with larger stride. We also keep \texttt{exp020} at the bottom as a reference.
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\caption{Comparison after adding the \texttt{key} module.}
+\label{tab:lora_key}
+\resizebox{\linewidth}{!}{
+\begin{tabular}{llrrrrrrr}
+\hline
+Experiment & Main change & MLM loss & S2 mean & S2 top 1\% & S2 top 5\% & S3 mean & S3 top 1\% & S3 top 5\% \\
+\hline
+exp007 & \texttt{q,v}, stride 256, 3 epochs & 2.4414 & 0.07004 & 0.28293 & 0.20739 & 0.07498 & 0.30126 & 0.21853 \\
+exp010 & \texttt{q,v,k}, stride 256, 3 epochs & 2.4269 & 0.07036 & 0.28299 & 0.20799 & 0.07467 & 0.30061 & 0.21859 \\
+\noalign{\vskip 2pt}\hline\noalign{\vskip 2pt}
+exp021 & \texttt{q,v,k}, 4 epochs, stride 256 & 2.4050 & 0.07047 & 0.28345 & 0.20852 & 0.07490 & 0.30129 & 0.21932 \\
+exp022 & \texttt{q,v,k}, 5 epochs, stride 256 & \textbf{2.3661} & 0.07113 & 0.28483 & 0.20940 & 0.07525 & 0.30193 & 0.21995 \\
+\noalign{\vskip 2pt}\hline\noalign{\vskip 2pt}
+exp023 & \texttt{q,v,k}, stride 384, 4 epochs & 2.4394 & 0.07088 & 0.28395 & 0.20907 & 0.07774 & 0.30287 & 0.22213 \\
+exp024 & \texttt{q,v,k}, stride 384, 5 epochs & 2.4155 & 0.07114 & 0.28451 & 0.20970 & 0.07799 & 0.30308 & 0.22239 \\
+exp025 & \texttt{q,v,k}, stride 448, 4 epochs & 2.4422 & 0.07306 & 0.28578 & 0.21142 & 0.07943 & 0.30413 & 0.22369 \\
+exp026 & \texttt{q,v,k}, stride 448, 5 epochs & 2.4320 & 0.07318 & 0.28564 & 0.21081 & 0.07978 & 0.30457 & 0.22344 \\
+\noalign{\vskip 2pt}\hline\noalign{\vskip 2pt}
+exp020 & \texttt{q,v}, stride 448, 5 epochs & 2.4370 & \textbf{0.07396} & \textbf{0.28665} & \textbf{0.21199} & \textbf{0.08028} & \textbf{0.30534} & \textbf{0.22456} \\
+\hline
+\end{tabular}
+}
+\end{table}
+
+The first key-module check (\texttt{exp010}) gives only a small change relative to \texttt{exp007}. One potential explanation is that we are adding more trainable parameters without increasing the training duration. Therefore, we conduct longer training in the second part of the table. This lowers the MLM loss substantially, especially for \texttt{exp022}, but the downstream CC values are still below the best query/value model. When we combine the \texttt{key} module with larger stride values, the results become closer, but \texttt{exp020} still remains stronger. This suggests that adding more trainable attention components may over-optimize the MLM objective in a way that is not as helpful for fMRI prediction.
+
+\subsubsection{Stability Check}
+
+To make the results more robust, we rerun the selected \texttt{exp020} setting with two nearby random seeds.
+
+\begin{table}[htbp]
+\centering
+\scriptsize
+\caption{Seed stability comparison for the selected setting.}
+\label{tab:lora_seed}
+\resizebox{\linewidth}{!}{
+\begin{tabular}{lcrrrrrrr}
+\hline
+Experiment & Seed & MLM loss & S2 mean & S2 top 1\% & S2 top 5\% & S3 mean & S3 top 1\% & S3 top 5\% \\
+\hline
+exp020 & 214 & 2.4370 & \textbf{0.07396} & \textbf{0.28665} & \textbf{0.21199} & \textbf{0.08028} & \textbf{0.30534} & \textbf{0.22456} \\
+exp027 & 213 & \textbf{2.3394} & 0.07348 & 0.28617 & 0.21171 & 0.07977 & 0.30463 & 0.22373 \\
+exp028 & 215 & 2.4188 & 0.07332 & 0.28538 & 0.21086 & 0.08004 & 0.30404 & 0.22382 \\
+\hline
+\end{tabular}
+}
+\end{table}
+
+Both reruns remain close to \texttt{exp020} in downstream performance. The MLM loss varies more than the CC values, but the main conclusion is stable, since the stride 448, 5-epoch, \texttt{query,value} model remains the best overall candidate.
+
+\subsection{Selected Model}
+
+Based on the tuning results, we select \texttt{exp020} as the final fine-tuned BERT model. This model does not have the lowest MLM loss among all experiments, but it gives the best downstream ridge performance across the two subjects. Table~\ref{tab:lora_exp020_setting} reports the complete setting of the selected model, and Table~\ref{tab:lora_exp020_results} reports its main performance metrics.
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Complete setting of the selected fine-tuned BERT model \texttt{exp020}.}
+\label{tab:lora_exp020_setting}
+\begin{tabular}{ll}
+\hline
+Component & Setting \\
+\hline
+Base model & \texttt{bert-base-uncased} \\
+LoRA rank $r$ & 8 \\
+LoRA scaling $\alpha$ & 16 \\
+LoRA dropout & 0.1 \\
+LoRA target modules & query, value \\
+Learning rate & $5\times10^{-4}$ \\
+Epochs & 5 \\
+Batch size & 8 \\
+Maximum chunk length & 512 tokens \\
+Stride & 448 \\
+Minimum chunk length & 32 tokens \\
+Masking probability & 0.15 \\
+Weight decay & 0.01 \\
+Random seed & 214 \\
+\hline
+\end{tabular}
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\small
+\caption{Performance of the selected fine-tuned BERT model \texttt{exp020}.}
+\label{tab:lora_exp020_results}
+\begin{tabular}{lcccccc}
+\hline
+Subject & Mean CC & Median CC & Top 1\% CC & Top 5\% CC & Var(CC) & Best $\alpha$ \\
+\hline
+Subject 2 & 0.0740 & 0.0495 & 0.2866 & 0.2120 & 0.0043 & 517.9475 \\
+Subject 3 & 0.0803 & 0.0572 & 0.3053 & 0.2246 & 0.0046 & 517.9475 \\
+\hline
+\end{tabular}
+\end{table}
+
+The two subjects show the same overall pattern, with Subject 3 having slightly higher CC values. The top 1\% and top 5\% CC values indicate that the fine-tuned BERT representation captures meaningful signal for a subset of voxels. More detailed comparisons and analyses of the voxel-wise CC distribution will be provided in the next section.
+
+\subsection{Embedding Export}
+
+After fine-tuning, we use the adapted BERT encoder to extract word-level contextual embeddings for every story. The extraction step keeps the original word positions so that the word embeddings can still be aligned with the word timestamps. The resulting 768-dimensional word embeddings then follow the same preprocessing pipeline as the other language representations. After adding the four temporal lags, the final fine-tuned BERT feature matrix has dimension $X \in \mathbb{R}^{N \times 3,072}$.
+
+
+\section{Ridge Regression}
+
+\subsection{Method}
+
+The total number of voxels is extremely large (over 90{,}000), which leads to substantial memory constraints and high computational cost. To address these challenges, we adopt two strategies:
+
+\begin{enumerate}
+    \item \textbf{Block-wise fitting of voxel responses.} We load a subset of voxels at a time (e.g., 5{,}000 voxels per block), fit the ridge regression model on the current block, compute and store evaluation metrics (CC), selected regularization parameter $\alpha$, and model weights, then repeat for all blocks and concatenate the results.
+
+    \item \textbf{Global regularization parameter.} Instead of tuning a separate $\alpha$ for each voxel, we select a single global $\alpha$ shared across all voxels, which significantly reduces computation while maintaining reasonable performance.
+\end{enumerate}
+
+The overall modeling workflow consists of two main stages: (1) selecting a global regularization parameter using validation data, and (2) refitting the model and evaluating performance on a held-out test set.
+
+For each embedding method, we define a grid of candidate values $\{\alpha_1, \ldots, \alpha_K\}$. For each candidate $\alpha$, we perform block-wise model fitting on the training data, predict on the validation set, compute the correlation coefficient (CC) between predicted and observed responses for each voxel, and aggregate across blocks. We select the optimal regularization parameter:
+\[
+\alpha^\star = \arg\max_{\alpha} \text{Mean CC}(\alpha) = \arg\max_{\alpha} \frac{1}{V} \sum_{v=1}^{V} \text{CC}_v(\alpha)
+\]
+
+After selecting $\alpha^\star$, we refit the ridge regression model using the combined training and validation data (increasing effective sample size) and evaluate on the held-out test set via block-wise prediction.
+
+\subsection{Results}
+
+\subsubsection{Embedding Performance Comparison}
+\begin{table}[htbp]
+\centering
+\small
+\caption{Test-set performance of all embeddings for Subject 2 and Subject 3. For each embedding, we report the mean, median, top 1\%, and top 5\% correlation coefficient (CC) across voxels, along with the variance of voxel-wise CC and the selected global ridge penalty $\alpha$.}
+\label{tab:embedding_results_subject23}
+\begin{tabular}{llcccccc}
+\hline
+Subject & Embedding & Mean CC & Median CC & Top 1\% CC & Top 5\% CC & Var(CC) & Alpha \\
+\hline
+\multirow{5}{*}{Subject 2}
+& BoW               & 0.0291 & 0.0148 & 0.1812 & 0.1180 & 0.0017 & 10000.0000 \\
+& Word2Vec          & 0.0495 & 0.0305 & 0.2243 & 0.1604 & 0.0028 & 517.9475 \\
+& GloVe             & 0.0466 & 0.0283 & 0.2159 & 0.1555 & 0.0027 & 517.9475 \\
+& Pre-trained BERT  & 0.0190 & 0.0150 & 0.0917 & 0.0606 & 0.0005 & 1389.4955 \\
+& Fine-tuned BERT   & \textbf{0.0740} & \textbf{0.0495} & \textbf{0.2866} & \textbf{0.2120} & \textbf{0.0043} & 517.9475 \\
+\hline
+\multirow{5}{*}{Subject 3}
+& BoW               & 0.0315 & 0.0168 & 0.1985 & 0.1257 & 0.0019 & 10000.0000 \\
+& Word2Vec          & 0.0521 & 0.0342 & 0.2380 & 0.1674 & 0.0030 & 517.9475 \\
+& GloVe             & 0.0485 & 0.0304 & 0.2325 & 0.1615 & 0.0028 & 517.9475 \\
+& Pre-trained BERT  & 0.0278 & 0.0214 & 0.1231 & 0.0851 & 0.0008 & 517.9475 \\
+& Fine-tuned BERT   & \textbf{0.0803} & \textbf{0.0572} & \textbf{0.3053} & \textbf{0.2246} & \textbf{0.0046} & 517.9475 \\
+\hline
+\end{tabular}
+\end{table}
+
+We categorize the embeddings into three broad groups: 
+\begin{enumerate}
+    \item Bag-of-Words (BoW), which captures word occurrence frequencies without semantic structure; 
+    \item pre-trained semantic embeddings, including Word2Vec, GloVe, and pre-trained BERT; and 
+    \item task-adapted embeddings, represented by fine-tuned BERT with LoRA.
+\end{enumerate}
+
+Table~\ref{tab:embedding_results_subject23} shows the test-set performance of all embeddings for Subject 2 and Subject 3. For Subject 2, using the top-5\% voxel correlation coefficient as the primary evaluation metric, the ranking of embedding performance is: \textbf{Fine-tuned BERT $>$ Word2Vec $>$ GloVe $>$ BoW $>$ Pre-trained BERT}.
+
+We observe that semantic pre-trained embeddings such as Word2Vec (0.1604) and GloVe(0.1555) consistently outperform the Bag-of-Words baseline (0.1180). This indicates that incorporating semantic structure and contextual similarity between words provides more predictive information for modeling brain activity than simple word frequency representations alone.
+
+The fine-tuned BERT model achieves a top-5\% CC of 0.2120, compared with approximately 0.1604 for the best pre-trained embedding (Word2Vec), corresponding to roughly a 32\% relative improvement. This suggests that task-specific adaptation appears to substantially improve the alignment between language representations and neural responses.
+
+Interestingly, the pre-trained BERT embedding performs worse than the Bag-of-Words baseline, which is somewhat unexpected given BERT’s strong performance in many NLP tasks. One possible explanation is that the high-dimensional contextual embeddings (768 dimensions per token before temporal delays) substantially increase model complexity, making it more difficult for a linear ridge regression model to extract stable predictive structure from the limited fMRI data. 
+
+After fine-tuning with LoRA, however, BERT becomes the best-performing embedding across all evaluation metrics, including mean CC, median CC, top-1\% CC, and top-5\% CC. This result suggests that adapting the representation to the downstream neuroscience task is critical for capturing brain-relevant linguistic information.
+We observe the same overall pattern for Subject 3. In both subjects, the fine-tuned BERT model consistently achieves the strongest predictive performance, followed by Word2Vec and GloVe, while the pre-trained BERT model remains relatively weak.
+
+Comparing across subjects, Subject 3 generally achieves slightly higher correlation coefficients than Subject 2 across most embedding methods. This may reflect subject-level variability in neural responses, differences in signal-to-noise ratio, or differences in how consistently each subject’s brain activity aligns with the linguistic stimulus. 
+
+
+
+\subsubsection{Voxel-wise CC Distribution}
+
+Figure~\ref{fig:cc_distribution_lora} shows the distribution of voxel-wise correlation coefficients (CC) for the fine-tuned BERT model across both subjects. The distributions are strongly right-skewed, with most voxels concentrated near zero correlation and a relatively small subset of voxels achieving substantially higher predictive performance.
+
+This pattern suggests that rather than all voxels responding equally to semantic information, only specific brain regions appear to exhibit strong language-related neural activity. Consequently, metrics focusing on the upper tail of the distribution, such as the top 1\% and top 5\% voxel CC values, provide a more informative measure of meaningful prediction performance than the overall mean alone.
+
+In addition, Subject 3 exhibits a slightly heavier right tail compared to Subject 2, consistent with the higher overall prediction performance observed across embeddings.
+
+
+\begin{figure}[htbp]
+\centering
+\begin{subfigure}{0.48\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{../figs/LoRA_subject2_cc_distribution_exp20.png}
+    \caption{Subject 2 -- Fine-tuned BERT}
+\end{subfigure}
+\hfill
+\begin{subfigure}{0.48\textwidth}
+    \centering
+    \includegraphics[width=\linewidth]{../figs/LoRA_subject3_cc_distribution_exp20.png}
+    \caption{Subject 3 -- Fine-tuned BERT}
+\end{subfigure}
+\caption{Distribution of voxel-wise correlation coefficients (CC) for the best fine-tuned BERT embedding across subjects. The distributions are highly skewed, with a long right tail indicating that a subset of voxels achieves substantially higher prediction accuracy. Vertical dashed lines denote the mean, top 5\%, and top 1\% CC values.}
+\label{fig:cc_distribution_lora}
+\end{figure}
+
+
+
+
+\section{Model Interpretation}
+Here we perform post-hoc analysis of the fine-tuned BERT model. Although ridge regression is interpretable through its regression weights, the use of high-dimensional text embeddings prevents straightforward interpretation at the level of individual words. BERT embeddings encode semantic and contextual information through dense vector representations rather than explicit word-level features.  As a result, the corresponding ridge weights are too many layers removed from the original text and are therefore uninterpretable in terms of human-readability. 
+
+The solution to this problem is to wrap the whole embedding pipeline in a predictor class so that perturbations of the original text can be implemented and changes can be evaluated. By perturbing at the word level instead of directly modifying the embedding vectors, we can observe how predictions change and understand what words have the highest feature importance. 
+
+We restrict the interpretation analysis (using SHAP and LIME) to voxels with high predictive performance because meaningful interpretation requires reliable predictions. In the PCS framework, the “P” stands for Predictability, which emphasizes that interpretations are only valid when the model accurately captures the relationship between inputs and outputs. If a voxel has low prediction accuracy (i.e., low correlation between predicted and true responses), the model’s output is dominated by noise or poorly learned patterns. In such cases, explanation methods like SHAP or LIME would attribute importance to features that do not reflect true underlying neural responses, leading to misleading or arbitrary interpretations.
+
+Below, we compare SHAP and LIME explanations for the two highest-performing voxels across two test stories.
+
+
+\subsection{LIME Overview}
+Local Interpretable Model-agnostic Explanations (LIME) is a post-hoc explanation method that provides explanations for the local predictions of any black-box model by generating small perturbations (through deletion) around one instance, querying the model, and constructing a sparse linear surrogate locally to approximate the decision boundary of the model. Instead of providing globally consistent feature attributions, LIME focuses on local fidelity and makes fewer estimates, producing typically faster but less consistent results. This technique assumes the model is linear in each neighborhood of input and is somewhat limited to more localized predictions. When used for text data, LIME indicates the words or phrases most accountable for pushing the model towards either class, allowing practitioners to find trigger tokens (words) and show model behavior. 
+
+\subsection{SHAP Overview}
+SHAP (SHapley Additive exPlanations) is a game-theoretic framework for interpreting machine-learning predictions. The result is an additive explanation in which the model’s output for a single instance is decomposed into a baseline value (what the model would predict without information) plus a set of feature-specific contributions that sum exactly to the final prediction. In this project, SHAP was used to interpret the predictions of voxel-specific ridge regression models trained on encoded text features. By treating each word in a passage as a potential contributor to the predicted neural activation for a given voxel, SHAP assigns importance scores that reflect how much each word increases or decreases the predicted response. 
+
+We carry out the analysis at two levels. First, at the word level, we aggregate SHAP values to identify the individual words that contribute most strongly to the predicted neural response. Second, at the part-of-speech (POS) level, we aggregate SHAP values across grammatical categories to examine whether certain linguistic structures systematically influence voxel activation.
+
+% To handle long texts exceeding the model input limit, we processed the input in overlapping chunks and aggregated SHAP values across them. This allowed us to identify which words most strongly influenced neural activity at specific voxels, providing insight into the semantic features driving brain responses in natural language comprehension.
+
+
+\subsection{Test-Story 1: A Father's Cover}
+
+We selected the \textit{A Father's Cover} story with the measured values from Subject 2 as the first test story. The voxels with the top two highest predictive performance were voxel 49760 and voxel 49800. We focus our interpretation in this subsection on these two voxels. Other well-performing voxels showed similar behavior, but these two voxels were selected because they provide representative examples for comparing SHAP and LIME explanations.
+
+\subsubsection{LIME Test Story 1, Voxel 49760 and 49800}
+In our first iteration of LIME we evaluate values from Subject 2 for \textit{A Father’s Cover}. for voxel 49760. 
+
+Four of the top words identified by LIME were ``in'', ``to'', and ``the'' which are functional words with no semantic content. These ranked above more meaningful words like ``freezes'' and ``beautiful'', suggesting LIME is picking up on statistical correlations more than actual semantic patterns. The frequency of these words is likely very high and so removing them disrupts the text in ways that impact prediction significantly. This is one drawback of using LIME for evaluation. Beyond these functional words, there were interpretable signals for the following: ``freezes'', ``beautiful'', ``glory'', ``speak'', ``said'', and ``explain''. The first three words convey some emotional connotation, where the last three pertain to communication. Overall, the word importance scores observed in the words with highest contributions to prediction should be evaluated with caution. All importance scores were less than 0.1 and there was observable emphasis on stop words. 
+
+Evaluating \textit{A Father’s Cover} across voxels 49760 and 49800, there was little similarity in the top 15 words detected via LIME. Only the top two words for both voxels were the same, both of which were stop words: ``in'' and ``the''. 
+
+
+
+\subsubsection{SHAP Test Story 1, Voxel 49760 and  49800}
+
+% In Figure~\ref{fig:sharp_f_2}, we can see the SHAP results for the two selected voxels, voxel 49760 and voxel 49800, of the first test story, \textit{A Father's Cover}. The green bars represent words that increase the predicted voxel activation, while the red bars represent words that decrease the predicted activation.
+
+% Across the two voxels, the words with the strongest positive SHAP contributions include terms such as ``freezes'', ``goes'', ``I'm'', ``here'', ``preach'', ``tell'', ``you'', ``blessing'', ``drop'', ``hear'', ``pin'', and ``spot''. These words are connected to direct speech, emotional events, physical actions, and social interaction in the story. This suggests that the selected well-predicted voxels are sensitive to meaningful narrative content rather than isolated tokens.
+
+% The strongest negative SHAP contributions include words such as ``thought'', ``hand'', ``held'', ``nudging'', ``every'', ``step'', ``way'', and other common narrative or descriptive words. These words are more related to physical description, movement, and local transitions in the story. Compared with the positive words, they appear less tied to the central emotional or socially meaningful content of the story.
+
+% Overall, the SHAP results for voxel 49760 and voxel 49800 suggest that both voxels respond to a mixture of socially meaningful language and concrete event-based details. Although the exact influential words differ between voxels, the general pattern is similar: positive contributions tend to come from emotionally or narratively important words, while negative contributions tend to come from more descriptive or transitional parts of the text.
+
+% \begin{figure}[H]
+%     \centering
+%     \includegraphics[width=1\linewidth]{figures/sharp_f_2.png}
+%     \caption{Words Pushing Prediction for Test Story 1}
+%     \label{fig:sharp_f_2}
+% \end{figure}
+
+
+
+%  The highest-ranked words include ``freeze'', ``preach'', ``pin'', ``walking'', ``literally'', ``spot'', ``freezes'', ``drop'', ``hear'', and ``moving''. Many of these words describe concrete actions or perceptual events, such as hearing, walking, freezing, and dropping. This indicates that voxel 49760 is influenced not only by social or emotional language, but also by concrete event-based details.
+
+% Overall, voxel 49760 appears to respond to a mixture of socially meaningful language and concrete narrative actions. The positive SHAP words suggest sensitivity to emotionally important speech and interaction, while the negative SHAP words suggest that some physical or transitional details suppress the predicted activation.
+
+Table~\ref{tab:shap_voxel49760} presents the SHAP results for voxel 49760 in the first test story, \textit{A Father’s Cover}. Since the SHAP values for this voxel-story pair are predominantly positive, we compare the most influential and least influential words rather than separating positive and negative contributions. The importance is measured by mean absolute SHAP values per word.
+
+The most influential words include terms such as ``freeze'', ``pin’’, ``moving'', ``hear’’, and ``drop''. Many of these words are associated with direct speech, emotional events, perceptual experiences, physical actions, and socially meaningful interactions within the story. This suggests that the selected well-predicted voxel is sensitive to meaningful narrative content rather than isolated or function-level tokens.
+
+In contrast, the least influential words include terms such as ``hand'', ``holds’’, ``every'', ``always’’ and `didn't`. These words are generally more descriptive or transitional in nature and appear to contribute relatively little to the voxel prediction. Compared with the most influential words, they are less strongly connected to the central emotional or event-based components of the narrative.
+
+Overall, the SHAP results suggest that voxel 49760 responds to a mixture of socially meaningful language and concrete event-based details. Many highly influential words describe perceptual or physical events, such as hearing, walking, freezing, and dropping, indicating that the voxel is responsive not only to emotional or social language, but also to concrete narrative actions.
+
+
+
+\begin{table}[htbp]
+\centering
+\caption{Most and least influential SHAP words for voxel 49760 in the \textit{A Father's Cover} story. Importance values are mean absolute SHAP values $\times 10^4$.}
+\label{tab:shap_voxel49760}
+
+\begin{tabular}{clc|clc}
+\hline
+\multicolumn{3}{c|}{\textbf{Most Influential Words}} &
+\multicolumn{3}{c}{\textbf{Least Influential Words}} \\
+\textbf{Rank} & \textbf{Word} & \textbf{Importance} &
+\textbf{Rank} & \textbf{Word} & \textbf{Importance} \\
+\hline
+1  & freeze     & 2.15 & 1  & hand     & 0.13 \\
+2  & pin        & 2.15 & 2  & holds    & 0.13 \\
+3  & moving     & 2.15 & 3  & every    & 0.13 \\
+4  & hear       & 2.15 & 4  & always   & 0.13 \\
+5  & drop       & 2.15 & 5  & didn't   & 0.13 \\
+6  & freezes    & 2.15 & 6  & step     & 0.13 \\
+7  & preach     & 2.15 & 7  & nudging  & 0.13 \\
+8  & literally  & 2.15 & 8  & anymore  & 0.13 \\
+9  & walking    & 2.15 & 9  & built    & 0.13 \\
+10 & spot       & 2.15 & 10 & cannot   & 0.13 \\
+11 & seven      & 2.06 & 11 & through  & 0.13 \\
+12 & dropped    & 2.06 & 12 & family   & 0.13 \\
+13 & face       & 2.06 & 13 & there's  & 0.13 \\
+
+\hline
+\end{tabular}
+\end{table}
+
+To compare how the discovered words differ across voxels, we examined the top SHAP words for voxel 49760 and voxel 49800 on the same test story, \textit{A Father's Cover}, as shown in Table~\ref{tab:shap_afatherscover}. The two voxels show substantial overlap in their most important words. In both voxels, SHAP assigns high importance to words such as ``drop'', ``freeze'', ``freezes'', ``hear'', ``literally'', ``moving'', ``pin'', ``preach'', ``spot'', and ``walking''. These shared words are mostly related to concrete actions, perception, and event structure in the story, suggesting that both voxels are sensitive to similar narrative information.
+
+
+
+\begin{table}[H]
+\centering
+\begin{threeparttable}
+\caption{Top 15 SHAP words per voxel for the \textit{A Father's Cover} story. Importance values are mean SHAP importance $\times 10^4$.}
+\label{tab:shap_afatherscover}
+
+\begin{tabular}{clr|clr}
+\hline
+\multicolumn{3}{c|}{\textbf{Voxel 49760}} &
+\multicolumn{3}{c}{\textbf{Voxel 49800}} \\
+\textbf{Rank} & \textbf{Word} & \textbf{Importance} &
+\textbf{Rank} & \textbf{Word} & \textbf{Importance} \\
+\hline
+1  & drop       & 2.15 & 1  & drop       & 1.93 \\
+2  & freeze     & 2.15 & 2  & freeze     & 1.93 \\
+3  & freezes    & 2.15 & 3  & freezes    & 1.93 \\
+4  & hear       & 2.15 & 4  & hear       & 1.93 \\
+5  & literally  & 2.15 & 5  & literally  & 1.93 \\
+6  & moving     & 2.15 & 6  & moving     & 1.93 \\
+7  & pin        & 2.15 & 7  & pin        & 1.93 \\
+8  & preach     & 2.15 & 8  & spot       & 1.93 \\
+9  & spot       & 2.15 & 9  & walking    & 1.93 \\
+10 & walking    & 2.15 & 10 & preach     & 1.65 \\
+11 & baby    & 2.06 & 10 & billed     & 1.65 \\
+12 & beautiful    & 2.06 & 10 & day     & 1.64 \\
+13 & bombshell    & 2.06 & 10 & mic     & 1.64 \\
+
+\hline
+\end{tabular}
+
+\begin{tablenotes}
+\footnotesize
+\item Rankings may differ slightly from Table~\ref{tab:shap_voxel49760} because multiple words share identical SHAP importance values, resulting in non-unique ordering.
+\end{tablenotes}
+
+\end{threeparttable}
+\end{table}
+
+
+
+However, the two voxels are not identical. Voxel 49760 also emphasizes words such as ``baby'', ``beautiful'', ``bombshell'', ``dropped'', and ``eventually'', which seem more connected to emotional or narrative turning points. In contrast, voxel 49800 highlights words such as ``billed'', ``day'', ``mic'', ``removes'', and ``speak'', which are more related to speech, performance, and situational details. Thus, while the two voxels respond to a similar broad semantic pattern, they differ in the specific words they emphasize.
+
+The SHAP magnitudes are also slightly different. The strongest words for voxel 49760 have average SHAP importance values around $2.15 \times 10^{-4}$, while the strongest words for voxel 49800 are around $1.93 \times 10^{-4}$. This suggests that voxel 49760 has slightly stronger word-level contributions, but both voxels capture related aspects of the same story.
+
+\subsubsection{POS-Level SHAP Analysis}
+
+Because the word-level SHAP values were often very similar in magnitude across the top-ranked words, we also performed a higher-level part-of-speech (POS) analysis. Instead of interpreting only individual words, we grouped words by coarse POS categories such as nouns, verbs, pronouns, determiners, adjectives, and adpositions. We then computed the average absolute SHAP value within each POS category separately for each selected voxel. This provides a more stable summary of what types of words contribute most strongly to the model prediction.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\linewidth]{../figs/shap_pos_afatherscover_voxel49760.png}
+    \caption{POS-level SHAP analysis for \textit{A Father's Cover}, voxel 49760.}
+    \label{fig:pos_shap_afatherscover_49760}
+\end{figure}
+
+For \textit{A Father's Cover}, the POS-level SHAP results suggest that the two selected voxels are influenced by different kinds of linguistic information. Voxel 49760 shows relatively strong contributions from words related to actions and narrative events, while voxel 49800 shows a similar but not identical POS profile. This supports the word-level interpretation that both voxels respond to meaningful story structure, but may emphasize slightly different linguistic features.
+
+\begin{figure}[H]
+    \centering
+    \includegraphics[width=1\linewidth]{../figs/shap_pos_afatherscover_voxel49800.png}
+    \caption{POS-level SHAP analysis for \textit{A Father's Cover}, voxel 49800.}
+    \label{fig:pos_shap_afatherscover_49800}
+\end{figure}
+
+
+Overall, the POS-level analysis helps address the limitation that individual SHAP word rankings can be difficult to interpret when many words have nearly identical scores. By grouping words into broader grammatical categories, we obtain a more interpretable view of the model behavior. The results suggest that the selected voxels are sensitive not only to individual keywords, but also to broader linguistic structure, including actions, entities, pronouns, and function words that shape the context of the story.
+
+
+
+
+
+
+
+\subsection{Test-Story 2: Birth of a Nation}
+Following our first evaluation, we selected \textit{Birth of a Nation} with the measured values from Subject 2 as the second test story. 
+
+\subsubsection{LIME Test Story 2, Voxel 49760 and 49800}
+In the second iteration of LIME we evaluate \textit{Birth of a Nation} for voxels 49760 and 49800. Similar to the first story, about half of the words listed with the highest word importance were stop words (``in'', ``the'', ``of'', ``an''). Words that captured semantic content included ``african'', ``teachers'', ``family'', ``read'', and ``d''. The ``d'' is most likely the result of tokenization which was split incorrectly; however, it is interesting that it was highlighted. The other words are more social and identity-oriented words, reflecting some of the context to \textit{Birth of a Nation}. 
+
+Comparing voxels 49760 and 49800, again there was very little overlap in terms of the exact words with ``in'', ``the'', and ``family'' being the only matching words. This is a very small intersection for two voxels from the same story. Overall, the top 15 words from these voxels are so different they seem to tell capture stories. This may indicate some difference in the way voxels encode different aspects of a single narrative. If we assume the reported importance are significant, these results potentially suggest these voxels (representing different regions of the brain) are evaluating the same narrative across different semantic considerations at the same time. 
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=1\linewidth]{../figs/lime_cv_birthofanation.png}
+    \caption{Top 15 LIME words per voxel for the \textit{Birth of a Nation}. Importance values are LIME weights $\times 10^4$. Negative values indicate words that suppress voxel activation}
+    \label{fig:lime_cv_birthofanation}
+\end{figure}
+
+\subsubsection{SHAP Test Story 2, Voxel 49760 and 49800}
+% In Figure~\ref{fig:shap_birthofanation_posneg}, we can see the SHAP results for the selected voxels of the second test story, \textit{Birth of a Nation}. The green bars represent words that increase the predicted voxel activation, while the red bars represent words that decrease the predicted activation.
+
+% \begin{figure}[H]
+%     \centering
+%     \includegraphics[width=1\linewidth]{figures/shap_birthofanation_posneg.png}
+%     \caption{Words Pushing Prediction for Test Story 2}
+%     \label{fig:shap_birthofanation_posneg}
+% \end{figure}
+
+% Across the two voxels, SHAP highlights words related to personal narration, social context, and concrete scene setting. For voxel 49760, important words include ``I'', ``had'', ``been'', ``newspaper'', ``white'', and ``found''. These words are connected to the autobiographical and social themes of the story. For voxel 49800, SHAP highlights words such as ``bell'', ``morning'', ``milk'', ``fresh'', and related concrete details. These words are more connected to scene construction and everyday perceptual context.
+
+% This suggests that the two voxels capture related but distinct aspects of the same story. Voxel 49760 appears more sensitive to personal experience and socially meaningful language, while voxel 49800 places more emphasis on concrete situational details. Thus, even though both voxels are well-predicted by the model, the linguistic cues that drive their predicted responses are not identical.
+
+
+
+% Overall, the SHAP results for \textit{Birth of a Nation} show that the model uses interpretable word-level information for both voxels. The first voxel is more strongly associated with identity-related and narrative content, while the second voxel is more associated with concrete scene-level details.
+
+% Table~\ref{tab:shap_birthofanation} compares the top 15 SHAP words for voxel 49760 and voxel 49800 on the same story. This comparison shows that the discovered words differ across voxels, even when the same test story is used.
+\begin{table}[H]
+\centering
+\caption{Top 15 SHAP words per voxel for the \textit{Birth of a Nation} story. Importance values are mean absolute SHAP importance $\times 10^4$.}
+\label{tab:shap_birthofanation}
+\begin{tabular}{clr|clr}
+\hline
+\multicolumn{3}{c|}{\textbf{Voxel 49760}} & \multicolumn{3}{c}{\textbf{Voxel 49800}} \\
+\textbf{Rank} & \textbf{Word} & \textbf{Importance} & \textbf{Rank} & \textbf{Word} & \textbf{Importance} \\
+\hline
+1  & boy        & 3.16 & 1  & amount     & 2.51 \\
+2  & hot        & 3.16 & 2  & bell       & 2.51 \\
+3  & over       & 3.16 & 3  & bottles    & 2.51 \\
+4  & read       & 3.16 & 4  & cream      & 2.51 \\
+5  & seating    & 3.16 & 5  & depending  & 2.51 \\
+6  & throws     & 3.16 & 6  & deposits   & 2.51 \\
+7  & wall       & 3.16 & 7  & door       & 2.51 \\
+8  & alfred     & 2.84 & 8  & fresh      & 2.51 \\
+9  & belt       & 2.84 & 9  & gold       & 2.51 \\
+10 & amount     & 2.83 & 10 & lobos      & 2.51 \\
+11 & bell       & 2.83 & 11 & milk       & 2.51 \\
+12 & bottles    & 2.83 & 12 & milkman    & 2.51 \\
+13 & cream      & 2.83 & 13 & ready      & 2.51 \\
+14 & depending  & 2.83 & 14 & rings      & 2.51 \\
+15 & deposits   & 2.83 & 15 & silver     & 2.51 \\
+\hline
+\end{tabular}
+\end{table}
+
+
+% Voxel 49760 gives higher importance to words such as ``I'', ``had'', ``been'', ``newspaper'', ``white'', and ``found'', which are closely related to the narrator's personal experience and the social themes of the story. In contrast, voxel 49800 emphasizes words such as ``bell'', ``morning'', ``milk'', ``fresh'', and ``your'', which are more concrete and scene-based. These differences suggest that voxel 49760 responds more to autobiographical and social meaning, whereas voxel 49800 responds more to perceptual or situational context.
+
+% At the same time, both voxels show meaningful SHAP patterns rather than random word lists. The important words for both voxels are interpretable in the context of the story, which supports the use of SHAP as a useful tool for understanding what linguistic information the model uses to predict voxel responses.
+
+% Overall, the comparison across voxels shows that different brain locations can be driven by different aspects of the same story. Some voxels emphasize social and identity-related content, while others emphasize concrete details and scene structure.
+
+
+Table~\ref{tab:shap_birthofanation} compares the top 15 SHAP words for voxel 49760 and voxel 49800 on the same story. Although both voxels are associated with interpretable semantic patterns, the emphasized words differ across voxels, suggesting that different brain regions respond to different aspects of the narrative.
+
+For voxel 49760, highly ranked words include ``boy'', ``read'', ``throws'', ``wall'', ``alfred'', and ``belt''. These words are closely tied to actions, characters, and narrative events within the story. Many of the important words reflect dynamic interactions or object-centered actions, suggesting that this voxel may be more sensitive to narrative progression and socially meaningful events.
+
+In contrast, voxel 49800 emphasizes words such as ``bell'', ``bottles'', ``cream'', ``fresh'', ``milk'', ``milkman'', and ``silver''. Compared with voxel 49760, these words are more strongly associated with concrete objects, environmental details, and scene construction. This suggests that voxel 49800 may place greater emphasis on perceptual or situational context rather than action-oriented narrative content.
+
+Despite these differences, both voxels exhibit meaningful and interpretable SHAP patterns rather than arbitrary word selections. The influential words align naturally with the semantic structure of the story, supporting the idea that the encoding models capture linguistically meaningful information related to neural responses.
+
+Overall, the comparison across voxels suggests that different brain locations may encode different components of the same narrative. Some voxels appear more responsive to actions, characters, and socially meaningful events, while others respond more strongly to concrete environmental and scene-level details.
+
+\subsection{Overall Comparison of SHAP and LIME}
+Overall, the interpretation results suggest that the fine-tuned BERT encoding model captures broad semantic patterns rather than relying on a small number of isolated trigger words. The SHAP rankings are based on mean absolute Shapley values, while the plotted signed values show whether each word increases or decreases the predicted voxel activation. Because the scores are aggregated at the word level across repeated occurrences, some precision may be lost, but the overall trends remain interpretable. Across both test stories, words related to communication, social interaction, concrete actions, and narrative events tended to positively influence voxel activation. In contrast, more abstract, transitional, or locally descriptive words often had weaker or negative effects. This suggests that the selected well-predicted voxels are sensitive to meaningful linguistic structure in the stories.
+
+Comparing SHAP and LIME, SHAP generally produced more stable and semantically coherent explanations. SHAP highlighted words that were easier to connect to the content of the stories, such as social, emotional, identity-related, or event-based terms. LIME, on the other hand, often assigned high importance to common function words such as ``in'', ``the'', ``to'', and ``of''. This likely occurs because LIME perturbs the text through local deletion, so removing frequent structural words can strongly affect the model input even when those words are not semantically meaningful. Therefore, LIME is useful for local exploratory analysis, but its word rankings should be interpreted with more caution.
+
+Across voxels, the important words were related but not identical. Some words overlapped between voxel 49760 and voxel 49800, suggesting that both voxels respond to shared narrative structure. However, each voxel also emphasized different words, indicating that different brain locations may encode different aspects of the same story. Voxel 49760 tended to emphasize more social, emotional, or identity-related content, while voxel 49800 more often emphasized concrete scene details, perceptual words, or event structure. Thus, the model interpretations are broadly intuitive: different well-predicted voxels appear to capture different but meaningful dimensions of language comprehension.
+
+
+\section{PCS Evaluation}
+
+\subsection{Predictability}
+
+Table~\ref{tab:embedding_results_subject23} shows that overall predictive performance is relatively low, with mean CC values close to zero across all embeddings. 
+This suggests that a linear decoding framework has limited ability to fully capture voxel-wise fMRI responses from textual features. Another explanation for the low mean CC values is that many voxels may not be strongly related to linguistic processing, and thus their responses may reflect neural processes that are weakly related to the linguistic features captured by the embeddings. This would lead to low average predictability across the entire voxel space.
+
+However, the presence of substantially higher CC values in the top 1\% and top 5\% voxels indicates that a subset of voxels can be predicted more accurately. For the best-performing fine-tuned model \texttt{exp020}, the top 1\% CC reaches 0.2866 for Subject 2 and 0.3053 for Subject 3. This suggests that the model is able to capture meaningful signal in specific brain regions, even though overall performance remains low.
+
+
+\subsection{Computability}
+
+A major challenge in our modeling pipeline is the high dimensionality both the embedding features and voxel space, which leads to out-of-memory (OOM) issues during training and extremely long training times. We adopt several strategies to improve computational efficiency:
+
+\textbf{Shared ridge regularization parameter.} Instead of tuning a separate regularization parameter for each voxel, we select a single global $\alpha$ based on the mean validation CC across voxels. While this may reduce voxel-specific flexibility, it significantly reduces computational cost and simplifies model selection.
+
+\textbf{Block-wise fitting.} We process voxel responses in blocks rather than fitting the model on all voxels simultaneously. This ensures that memory usage remains manageable and allows the model to scale to the full voxel space.
+
+\textbf{LoRA fine-tuning.} To make fine-tuning of BERT feasible, we use LoRA instead of updating all model parameters. By restricting training to a small number of low-rank adaptation matrices, LoRA dramatically reduces memory and computational requirements, making large-scale hyperparameter sweeps feasible within available GPU resources.
+
+
+\subsection{Stability}
+
+
+\subsubsection{Voxel-Subset Stability of Predictive Voxels}
+Based on the results in Table~\ref{tab:embedding_results_subject23}, we identify Fine-tuned BERT (\texttt{exp020}) as the best-performing embedding for both subjects. However, given that not all voxels are equally related to linguistic processing, it is important to assess whether this conclusion is robust across different subsets of voxels.
+
+To evaluate stability, we perform the following procedure:
+\begin{enumerate}
+    \item Randomly partition voxels into several groups (e.g., 3--5 subsets)
+    \item Within each subset, compute summary metrics: mean CC, median CC, top 1\% CC, top 5\% CC
+    \item Compare the relative performance (top 5\% CC) of embeddings across subsets
+\end{enumerate}
+
+\begin{figure}[htbp]
+    \centering
+    \includegraphics[width=1\linewidth]{../figs/voxel_subset_stability_top5_final.png}
+    \caption{Stability analysis across randomly partitioned voxel subsets (5 subsets). For each subset, we report top 5\% CC for different embeddings.}
+    \label{fig:voxel_stability}
+\end{figure}
+
+
+As shown in Figure~\ref{fig:voxel_stability}, the relative ordering of embeddings remains consistent across all voxel subsets and both subjects, providing strong evidence of stability under this perturbation.
+
+\subsubsection{Cross-Subject Stability of Predictive Voxels}
+
+To evaluate cross-subject stability, we examined whether the same voxel regions achieve high prediction performance across subjects. Specifically, for each subject, we selected the top 5\% of voxels ranked by test-set correlation coefficient (CC), and measured the overlap between the two sets using the Jaccard similarity:
+\begin{equation*}
+    J(A,B)=\frac{|A\cap B|}{|A\cup B|},
+\end{equation*}
+
+where $A$ and $B$ denote the top-performing voxel sets for Subject 2 and Subject 3, respectively.
+
+Table~\ref{tab:cross_subject_stability} shows that the Jaccard similarity between the two subjects is relatively small (0.0414), with only approximately 8\% of the top-performing voxels overlapping across subjects. This suggests that although some language-responsive brain regions are shared across individuals, voxel-level neural response patterns exhibit substantial inter-subject variability.
+
+This conclusion should nevertheless be interpreted cautiously. The two subjects contain different numbers of voxels in the processed dataset, and the lack of detailed information regarding voxel alignment and preprocessing limits the precision of direct voxel-wise comparisons across subjects.
+
+From a PCS perspective, these results indicate that voxel-level interpretations may not generalize robustly across individuals, highlighting the importance of stability analysis when drawing scientific conclusions from high-performing voxels.
+
+
+
+\subsubsection{Cross-Embedding Stability of High-Performing Voxels}
+
+
+To evaluate the stability of voxel selection across embedding methods, we compared the overlap of the top 5\% highest-performing voxels between different embeddings using the Jaccard similarity coefficient.
+
+
+As displayed in Table~\ref{tab:cross_embedding_stability}, overall, we observe strong agreement among the three best-performing embedding methods: Word2Vec, GloVe, and fine-tuned BERT. The Jaccard similarities between these methods are consistently high, ranging from approximately 0.75 to 0.87 across both subjects. 
+
+Fine-tuned BERT demonstrates substantial overlap with both Word2Vec and GloVe, with Jaccard similarities around 0.76. This suggests that although fine-tuning substantially improves predictive performance, it primarily refines or strengthens existing language-responsive voxel regions rather than identifying entirely different brain areas.
+
+Importantly, the cross-embedding stability patterns are highly consistent across Subject 2 and Subject 3. The relative ordering and magnitude of the overlaps remain nearly unchanged between subjects, suggesting that the agreement between embedding methods is itself stable across individuals.
+
+From a PCS perspective, these results provide evidence that the identified high-performing voxel regions are relatively robust to the choice of embedding method, particularly among embeddings that capture semantic structure. This increases confidence that the detected predictive regions reflect meaningful language-related neural representations rather than instability arising from a specific embedding choice.
+
+
+
+\begin{table}[H]
+\centering
+\caption{Stability analysis for voxel selection. Left: cross-subject stability for fine-tuned BERT using top 5\% voxel overlap. Right: cross-embedding stability measured by Jaccard similarity between embedding methods.}
+\label{tab:stability_panel}
+\begin{minipage}[t]{0.47\textwidth}
+\centering
+\small
+\subcaption{Cross-subject stability}
+\label{tab:cross_subject_stability}
+\begin{tabular}{lc}
+\hline
+Metric & Value \\
+\hline
+Number of voxels (Subject 2) & 94,251 \\
+Number of voxels (Subject 3) & 95,556 \\
+Top 5\% voxels (Subject 2) & 4,713 \\
+Top 5\% voxels (Subject 3) & 4,778 \\
+Intersection of top 5\% voxels & 377 \\
+Union of top 5\% voxels & 9,114 \\
+Jaccard similarity & 0.0414 \\
+Overlap within Subject 2 top 5\% & 0.0800 \\
+Overlap within Subject 3 top 5\% & 0.0789 \\
+\hline
+\end{tabular}
+\end{minipage}
+\hfill
+\begin{minipage}[t]{0.50\textwidth}
+\centering
+\small
+\subcaption{Cross-embedding stability}
+\label{tab:cross_embedding_stability}
+\begin{tabular}{llc}
+\hline
+Subject & Embedding Pair & Jaccard \\
+\hline
+\multirow{3}{*}{Subject 2}
+& Word2Vec vs GloVe           & 0.8706 \\
+& Fine-tuned BERT vs Word2Vec & 0.7612 \\
+& Fine-tuned BERT vs GloVe    & 0.7569 \\
+\hline
+\multirow{3}{*}{Subject 3}
+& Word2Vec vs GloVe           & 0.8730 \\
+& Fine-tuned BERT vs Word2Vec & 0.7709 \\
+& Fine-tuned BERT vs GloVe    & 0.7599 \\
+\hline
+\end{tabular}
+\end{minipage}
+\end{table}
+
+
+
+% Additionally, the hyperparameter sweep in Table~\ref{tab:finetune_sweep} shows that the downstream ridge results are fairly stable across different LoRA settings and learning rates. Across \texttt{exp001}--\texttt{exp007}, Subject 2 mean CC ranges from 0.0299 to 0.0306, and Subject 3 mean CC ranges from 0.0376 to 0.0382, indicating that the main conclusion does not depend on one very specific hyperparameter choice.
+
+% Finally, the selected optimal ridge penalties ($\alpha$) are consistently large across the simpler embeddings, suggesting that the feature matrices are highly ill-conditioned due to strong correlations introduced by lagged features, redundancy in embedding representations, and temporal smoothing during downsampling.
+\section{Discussion}
+
+
+
+% add lora related below
+
+
+As for prediction, our results show that embedding choice plays a critical role in predicting voxel-level brain activity from language stimuli. Semantic embeddings such as Word2Vec and GloVe outperform the Bag-of-Words baseline, while pre-trained BERT alone performs relatively poorly in this linear encoding framework. After LoRA fine-tuning with systematic hyperparameter tuning, however, BERT achieves the best and most consistent performance across both subjects and all evaluation metrics. Overall, these findings suggest that task-adapted contextual representations are most effective for capturing brain-relevant linguistic information and linking natural language to neural responses among all the candidate methods. Furthermore, the stability analyses indicate that the main conclusions are robust to voxel partitioning and embedding choice, while also revealing substantial inter-subject variability in voxel-level neural responses.
+
+
+Beyond predictive performance, SHAP and LIME provided complementary perspectives on model interpretation. Despite differences in methodology, both approaches identified similar semantic themes within stories and across voxels. In \textit{A Father’s Cover}, words related to social interaction and communication were the primary themes in words that resulted in voxel activation. \textit{Birth of a Nation} contained words with more social and identity-oriented words. This difference in semantics reflects the contextual differences across the stories and indicates high-performing voxels pick up on more than story-specific vocabulary. 
+
+
+There are several important limitations to our analysis. First, we choose a global penalization term for all the voxels, which sacrifices the voxel-wise ridge predictive performance especially for language-sensitive voxels.. Second, both SHAP and LIME exhibited important limitations in the context of long-form natural language inputs. SHAP is meant to provide a global overview of the tokens; however, large sets of text ( $>$ 1,000 words) require exponentially more model evaluations. This was not feasible for this implementation and as a result, many words received near-identical SHAP values. LIME was able to scale across the full-text inputs in this project context and produced more differentiated importance scores compared to SHAP. However, LIME’s deletion-based perturbation resulted in high-frequency stop words (``in'', ``the'', ``of'') to dominate the rankings across stories and voxels. This reflects a known limitation of perturbation-based interpretation methods when applied to natural language models. Third, the analysis was restricted to a small number of well-predicted voxels and two test stories, so the conclusions should be interpreted as representative examples rather than a full map of language selectivity across the brain.
+
+
+
+
+
+% First, both SHAP and LIME were applied to long naturalistic stories, where word-level perturbations can disrupt the temporal and semantic structure of the input. This makes the attribution scores useful for exploratory interpretation, but not definitive evidence that a specific word directly causes a voxel response. Second, the SHAP values were aggregated across repeated word occurrences and chunks, which improves readability but may smooth over context-specific effects. Third, the analysis was restricted to a small number of well-predicted voxels and two test stories, so the conclusions should be interpreted as representative examples rather than a full map of language selectivity across the brain.
+
+
+\newpage
+\nocite{*}
+\bibliography{references}
+% \begin{itemize}
+%     \item \href{https://medium.com/@manansuri/a-dummys-guide-to-word2vec-456444f3c673}{https://medium.com/@manansuri/a-dummys-guide-to-word2vec-456444f3c673}
+%     \item \href{https://en.wikipedia.org/wiki/Word2vec}{https://en.wikipedia.org/wiki/Word2vec}
+%     \item \href{https://en.wikipedia.org/wiki/GloVe}{https://en.wikipedia.org/wiki/GloVe}
+%     \item \href{https://paperswithcode.com/method/skip-gram-word2vec}{https://paperswithcode.com/method/skip-gram-word2vec}
+%     \item \href{https://becominghuman.ai/mathematical-introduction-to-glove-word-embedding-60f24154e54c}{https://becominghuman.ai/mathematical-introduction-to-glove-word-embedding-60f24154e54c}
+
+%     \item \href{https://www.sciencedirect.com/science/article/abs/pii/S0191886916308194}{https://www.sciencedirect.com/science/article/abs/pii/S0191886916308194}
+    
+    
+% \end{itemize}
+
+\newpage
+\appendix
+\section{Academic Honesty}
+
+\subsection{Statement}
+I declare that the work presented in Lab 3 is entirely my own and my group members. We ourself designed and performed all the data analysis, methods and procedures presented in this report. We ourself wrote all the texts, wrote codes embeddings, modeling, and produced all the figures in this report. We used codes provided by GSI. We have included and documented all the procedures in the workflow and the results are fully reproducible. Wherever we included the work from others, we cited the sources and in ’References section’, especially for equations. 
+
+By submitting this lab report and all github material, I certify that we have complied with the academic integrity standards as set in lab 3 instructions.
+
+\subsection{LLM Usage}
+We used LLM specifically for improved grammar for report writing style.
+
+\section{Acknowledgment}
+
+We thank Group 6 for the helpful discussion regarding the preprocessing pipeline. During the discussion, we identified and corrected an issue in our trimming implementation.
+
+\end{document}

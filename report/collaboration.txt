@@ -1,0 +1,27 @@
+We have all agreed on these attributions:
+
+Yijiao Zhou worked on:
+- Ridge pipeline implementation
+- Model performance comparison & PCS analysis
+- Interpretation: predictor wrapper
+
+Joshua Ren worked on:
+- Fine-tuned BERT implementation
+- Hyperparameter tuning for the fine-tuned BERT
+- Interpretation POS-Level SHAP Analysis (partial contribution)
+
+
+Oleksandr Volkov worked on:
+	
+- Embeddings generation(lab 3.1 Part 1)
+- Preparation for Ridge pipeline
+- Interpretation LIME
+- Interpretation SHAP
+- Discussion
+
+
+Evalynna Ong worked on:
+- Pre-trained BERT implementation 
+- Pre-trained vs LoRA Ridge regression 
+- Interpretation LIME evaluation 
+- Discussion
